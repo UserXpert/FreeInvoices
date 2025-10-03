@@ -1,0 +1,173 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")   // use env, not a hardcoded path
+}
+
+model User {
+  id                String   @id @default(cuid())
+  name              String?
+  email             String   @unique
+  passwordHash      String?
+  licenseStatus     String   @default("free") // free, pro
+  licenseKey        String?
+  licenseVerifiedAt DateTime?
+  settings          String?                 // JSON stored as string
+  image             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  clients  Client[]
+  items    Item[]
+  invoices Invoice[]
+  files    FileAsset[]
+  events   AppEvent[]
+
+  // NextAuth
+  accounts Account[]
+  sessions Session[]
+}
+
+model Client {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name      String
+  email     String?
+  phone     String?            // new
+  address   String?            // legacy, keep for backward compatibility
+  addressLine1       String?   // new
+  addressLine2       String?   // new
+  shippingAddressLine1 String? // new
+  shippingAddressLine2 String? // new
+
+  taxId     String?            // existing, keep
+  taxNumber String?            // new
+  licenseNumber String?        // new
+
+  currency  String?
+  notes     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  invoices  Invoice[]
+}
+
+
+model Item {
+  id          String        @id @default(cuid())
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String
+  name        String
+  description String?
+  unit        String?       // hour, piece
+  unitPrice   Float
+  taxRate     Float?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  invoiceItems InvoiceItem[]   // <-- back relation
+}
+
+model Invoice {
+  id           String   @id @default(cuid())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId       String
+  client       Client?  @relation(fields: [clientId], references: [id])
+  clientId     String?
+  number       String
+  status       String   @default("draft") // draft, sent, paid
+  currency     String   @default("USD")
+  issueDate    DateTime
+  dueDate      DateTime
+  notes        String?
+  terms        String?
+  totals       String                  // JSON stored as string
+  brandOptions String?                 // JSON stored as string
+  templateId   String   @default("clean")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  items        InvoiceItem[]
+}
+
+model InvoiceItem {
+  id          String   @id @default(cuid())
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoiceId   String
+  item        Item?    @relation(fields: [itemId], references: [id])
+  itemId      String?
+  name        String
+  description String?
+  qty         Float
+  unitPrice   Float
+  discount    Float?
+  taxRate     Float?
+  lineTotal   Float
+}
+model TemplateRegistry {
+  id        String   @id @default(cuid())
+  slug      String   @unique   // "clean", "minimal", ...
+  name      String
+  isPro     Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model FileAsset {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  kind      String                 // logo
+  fileUrl   String
+  createdAt DateTime @default(now())
+}
+
+model AppEvent {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  type      String                 // invoice_created, invoice_exported, license_verified
+  payload   String                 // JSON stored as string
+  createdAt DateTime @default(now())
+}
+
+// NextAuth models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
