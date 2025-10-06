@@ -8,7 +8,6 @@ const items = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/clients", label: "Clients", icon: Users },
   { href: "/items", label: "Items", icon: Boxes },
-  { href: "/invoices", label: "Invoices", icon: FileText },
   { href: "/templates", label: "Templates", icon: Palette },
   { href: "/settings", label: "Settings", icon: Settings }
 ]

@@ -19,6 +19,29 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
   }
 
+  // New, lightweight status update used by the bottom sheet
+  if (req.method === "PATCH") {
+    try {
+      const { status } = req.body ?? {};
+      const s = String(status || "").toLowerCase();
+      const allowed = ["draft", "sent", "paid", "overdue", "partial"];
+      if (!allowed.includes(s)) {
+        return res.status(422).json({ error: "Invalid status" });
+      }
+
+      const updated = await prisma.invoice.update({
+        where: { id },
+        data: { status: s },
+        include: { client: { select: { id: true, name: true } }, items: true },
+      });
+
+      return res.status(200).json({ data: updated });
+    } catch (e: any) {
+      console.error(e);
+      return res.status(500).json({ error: e.message ?? "Update failed" });
+    }
+  }
+
   if (req.method === "PUT") {
     try {
       const body = req.body ?? {};
@@ -29,7 +52,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         typeof body.brandOptions === "string" ? body.brandOptions : JSON.stringify(body.brandOptions ?? {});
 
       const itemsCreate = Array.isArray(body.items)
-        ? body.items.map((it: any, idx: number) => ({
+        ? body.items.map((it: any) => ({
             name: it.name ?? "",
             description: it.description ?? "",
             qty: Number(it.qty ?? 0),
@@ -41,12 +64,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           }))
         : [];
 
+      // Normalize status to lowercase, but allow omitting to keep existing value
+      const normalizedStatus =
+        body.status === undefined ? undefined : String(body.status).toLowerCase();
+
       const updated = await prisma.invoice.update({
         where: { id },
         data: {
-          clientId: body.clientId ?? null,
+          clientId: body.clientId ?? null, // your schema supports scalar FK, keep as is
           number: body.number,
-          status: body.status,
+          status: normalizedStatus,
           currency: body.currency,
           issueDate: body.issueDate ? new Date(body.issueDate) : undefined,
           dueDate: body.dueDate ? new Date(body.dueDate) : undefined,
@@ -80,6 +107,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
   }
 
-  res.setHeader("Allow", "GET, PUT, DELETE");
+  res.setHeader("Allow", "GET, PATCH, PUT, DELETE");
   return res.status(405).end("Method Not Allowed");
 }

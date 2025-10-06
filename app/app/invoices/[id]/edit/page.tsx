@@ -1,13 +1,51 @@
 // app/app/invoices/[id]/edit/page.tsx
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Eye, Save } from "lucide-react";
 
+// Reusable branding section
+import BrandingCard, { BrandOptions } from "@/components/invoices/BrandingCard";
+
+// Section components you already use
+import InvoiceMeta from "@/components/invoices/InvoiceMeta";
+import ClientCard from "@/components/invoices/ClientCard";
+import ItemsCard, { LineItem, CatalogItem } from "@/components/invoices/ItemsCard";
+import InvoiceSummary from "@/components/invoices/InvoiceSummary";
+import NotesCard from "@/components/invoices/NotesCard";
+import TermsCard from "@/components/invoices/TermsCard";
+import AttachmentsCard from "@/components/invoices/AttachmentsCard";
+
+// Types
 type Client = { id: string; name: string; email?: string | null };
-type InvoiceItem = { name: string; description?: string; qty: number; unitPrice: number; discount?: number };
-type Invoice = {
-  id?: string;
+
+type InvoiceItem = {
+  name: string;
+  description?: string;
+  qty: number;
+  unitPrice: number;
+  discount?: number;
+  taxRate?: number;
+  lineTotal?: number;
+};
+
+type LoadedInvoice = {
+  id: string;
+  number: string;
+  status: string; // backend may be lowercase
+  currency: string;
+  clientId?: string | null;
+  issueDate: string | Date;
+  dueDate: string | Date;
+  notes?: string | null;
+  terms?: string | null;
+  items: InvoiceItem[];
+  brandOptions?: string | Record<string, unknown> | null;
+};
+
+type FormInvoice = {
   number: string;
   status: "DRAFT" | "SENT" | "PAID" | "CANCELLED";
   currency: string;
@@ -16,80 +54,99 @@ type Invoice = {
   dueDate: string;
   notes?: string;
   terms?: string;
-  items: InvoiceItem[];
 };
 
-const emptyInvoice: Invoice = {
-  number: "",
-  status: "DRAFT",
-  currency: "INR",
-  issueDate: new Date().toISOString().split("T")[0],
-  dueDate: new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0],
-  items: [],
-};
-
-export default function InvoiceEditPage({ params }: { params: { id: string } }) {
+export default function EditInvoicePage({ params }: { params: { id: string } }) {
   const id = params.id;
   const router = useRouter();
 
-  // use `invoice`, do not use `form`
-  const [invoice, setInvoice] = useState<Invoice>({ ...emptyInvoice, id });
+  // form state
+  const [form, setForm] = useState<FormInvoice | null>(null);
+  const [brandOptions, setBrandOptions] = useState<BrandOptions>({});
+  const [items, setItems] = useState<LineItem[]>([]);
+
+  // lists
   const [clients, setClients] = useState<Client[]>([]);
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+
+  // ui state
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const [showAddClient, setShowAddClient] = useState(false);
-  const [newClient, setNewClient] = useState<{ name: string; email?: string }>({ name: "", email: "" });
-
-  function setField<K extends keyof Invoice>(key: K, value: any) {
-    setInvoice((f) => ({ ...f, [key]: value }));
-  }
-  function updateItem(idx: number, key: keyof InvoiceItem, value: any) {
-    const items = [...invoice.items];
-    items[idx] = { ...items[idx], [key]: value };
-    setField("items", items);
-  }
-  function addItem() {
-    setField("items", [...invoice.items, { name: "", description: "", qty: 1, unitPrice: 0, discount: 0 }]);
-  }
-  function removeItem(idx: number) {
-    setField("items", invoice.items.filter((_, i) => i !== idx));
-  }
-
-  async function handleSaveNewClient() {
-    const res = await fetch("/api/clients", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newClient),
-    });
-    if (!res.ok) {
-      alert("Failed to add client");
-      return;
-    }
-    const { data } = await res.json();
-    setClients((prev) => [...prev, data]);
-    setField("clientId", data.id);
-    setShowAddClient(false);
-    setNewClient({ name: "", email: "" });
-  }
-
+  // load invoice + lists
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
         setLoading(true);
-        const rc = await fetch("/api/clients");
-        const jc = await rc.json();
-        if (alive) setClients(jc.data || []);
 
-        if (id !== "new") {
-          const ri = await fetch(`/api/invoices/${id}`);
-          if (ri.ok) {
-            const { data } = await ri.json();
-            if (alive) setInvoice(data);
-          }
+        const [cRes, iRes, invRes] = await Promise.all([
+          fetch("/api/clients", { cache: "no-store" }),
+          fetch("/api/items", { cache: "no-store" }),
+          fetch(`/api/invoices/${id}`, { cache: "no-store" }),
+        ]);
+
+        const [cJson, iJson, invJson] = await Promise.all([
+          cRes.json(),
+          iRes.json(),
+          invRes.json(),
+        ]);
+
+        if (!alive) return;
+
+        setClients(cJson.data || []);
+        setCatalog(iJson.data || []);
+
+        if (!invRes.ok) {
+          throw new Error(invJson?.error || "Failed to load invoice");
         }
+
+        const inv: LoadedInvoice = invJson.data;
+
+        // map backend status to uppercase variant used in your UI
+        const uiStatus =
+          String(inv.status || "")
+            .toUpperCase()
+            .replace("OVERDUE", "CANCELLED") as FormInvoice["status"] | "OVERDUE";
+
+        const issueDate = inv.issueDate ? new Date(inv.issueDate) : new Date();
+        const dueDate = inv.dueDate ? new Date(inv.dueDate) : new Date();
+
+        setForm({
+          number: inv.number,
+          status: (["DRAFT", "SENT", "PAID", "CANCELLED"].includes(uiStatus)
+            ? (uiStatus as FormInvoice["status"])
+            : "DRAFT"),
+          currency: inv.currency || "INR",
+          clientId: inv.clientId ?? null,
+          issueDate: issueDate.toISOString().slice(0, 10),
+          dueDate: dueDate.toISOString().slice(0, 10),
+          notes: inv.notes ?? "",
+          terms: inv.terms ?? "",
+        });
+
+        // items for the editor
+        setItems(
+          (inv.items || []).map((it) => ({
+            name: it.name,
+            description: it.description || "",
+            qty: Number(it.qty || 0),
+            unitPrice: Number(it.unitPrice || 0),
+            discount: Number(it.discount || 0),
+            taxRate: Number(it.taxRate || 0),
+          }))
+        );
+
+        // brand options parse
+        const bo = parseMaybeJson(inv.brandOptions) as BrandOptions;
+        setBrandOptions({
+          logoDataUrl: typeof bo.logoDataUrl === "string" ? bo.logoDataUrl : undefined,
+          signatureDataUrl:
+            typeof bo.signatureDataUrl === "string" ? bo.signatureDataUrl : undefined,
+        });
+      } catch (e: any) {
+        if (alive) setErr(e?.message || "Failed to load");
       } finally {
         if (alive) setLoading(false);
       }
@@ -99,245 +156,191 @@ export default function InvoiceEditPage({ params }: { params: { id: string } }) 
     };
   }, [id]);
 
-  async function onSave(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setErr(null);
-
-    const method = id === "new" ? "POST" : "PUT";
-    const url = id === "new" ? "/api/invoices" : `/api/invoices/${id}`;
-
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(invoice),
-    });
-
-    setSaving(false);
-    if (!res.ok) {
-      const j = await res.json().catch(() => ({}));
-      setErr(j.error || "Save failed");
-      return;
-    }
-
-    const { data } = await res.json();
-    router.push(`/app/invoices/${data.id}`);
+  function setField<K extends keyof FormInvoice>(key: K, value: FormInvoice[K]) {
+    setForm((f) => (f ? { ...f, [key]: value } : f));
   }
 
-  if (loading) return <div className="p-4">Loading...</div>;
+  // totals same as new page
+  const totals = useMemo(() => {
+    let subtotal = 0;
+    let lineTaxes = 0;
+    for (const it of items) {
+      const base = Math.max(
+        0,
+        Number(it.qty || 0) * Number(it.unitPrice || 0) - Number(it.discount || 0)
+      );
+      subtotal += base;
+      lineTaxes += base * (Number(it.taxRate || 0) / 100);
+    }
+    const invoiceDiscount = 0;
+    const invoiceTax = 0;
+    const grandTotal = subtotal - invoiceDiscount + lineTaxes + invoiceTax;
+    return { subtotal, lineTaxes, invoiceDiscount, invoiceTax, grandTotal };
+  }, [items]);
+
+  const fmt = (n: number) => {
+    try {
+      return new Intl.NumberFormat(undefined, {
+        style: "currency",
+        currency: form?.currency || "INR",
+      }).format(n || 0);
+    } catch {
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(
+        n || 0
+      );
+    }
+  };
+
+  async function onSave() {
+    if (!form) return;
+    setSaving(true);
+    setErr(null);
+    try {
+      // backend stores status often in lowercase, keep it consistent
+      const statusToSave = String(form.status || "").toLowerCase();
+
+      const res = await fetch(`/api/invoices/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          number: form.number,
+          status: statusToSave,
+          currency: form.currency,
+          clientId: form.clientId ?? null,
+          issueDate: form.issueDate,
+          dueDate: form.dueDate,
+          notes: form.notes || null,
+          terms: form.terms || null,
+          totals,
+          items: items.map((it) => ({
+            name: it.name,
+            description: it.description || "",
+            qty: Number(it.qty || 0),
+            unitPrice: Number(it.unitPrice || 0),
+            discount: Number(it.discount || 0),
+            taxRate: Number(it.taxRate || 0),
+            lineTotal:
+              Math.max(
+                0,
+                Number(it.qty || 0) * Number(it.unitPrice || 0) - Number(it.discount || 0)
+              ) * (1 + Number(it.taxRate || 0) / 100),
+          })),
+          brandOptions, // object is fine, your API stringifies
+        }),
+      });
+
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.error || "Save failed");
+      }
+
+      const { data } = await res.json();
+      router.replace(`/app/invoices/${data.id}`);
+    } catch (e: any) {
+      setErr(e.message || "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading || !form) return <div className="p-4">Loading...</div>;
 
   return (
-    <form onSubmit={onSave} className="grid gap-6 p-4">
-      <h1 className="text-xl font-semibold">
-        {id === "new" || invoice.items.length === 0 ? "New invoice" : "Edit Invoice"}
-      </h1>
+    <div className="min-h-screen bg-muted/50 pb-32">
+      {/* Page header */}
+      <div className="px-4 py-3 flex items-center justify-between">
+        <h1 className="text-lg font-semibold">Edit invoice</h1>
+        <Link href={`/app/invoices/${id}`} className="text-sm font-medium text-blue-600 hover:underline">
+          Cancel
+        </Link>
+      </div>
 
-      {/* Client selection */}
-      <section className="rounded-xl bg-muted/30 p-4">
-        <h2 className="text-sm font-medium mb-3">Client</h2>
-        <div className="flex gap-3 items-center">
-          <select
-            className="border rounded px-3 py-2 flex-1"
-            value={invoice.clientId || ""}
-            onChange={(e) => setField("clientId", e.target.value)}
-          >
-            <option value="">[ Select Client ]</option>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+      <div className="p-3 space-y-4 max-w-screen-sm mx-auto">
+        {/* 1. Meta */}
+        <InvoiceMeta
+          number={form.number}
+          issueDate={form.issueDate}
+          dueDate={form.dueDate}
+          status={form.status}
+          currency={form.currency}
+          onChange={(patch) => setForm({ ...form, ...patch })}
+        />
+
+        {/* 2. Client picker */}
+        <ClientCard
+          clients={clients}
+          value={form.clientId || ""}
+          onChange={(idVal) => setField("clientId", idVal || null)}
+          onClientCreated={(c) => setClients((prev) => [...prev, c])}
+        />
+
+        {/* 3. Branding */}
+        <BrandingCard value={brandOptions} onChange={setBrandOptions} />
+
+        {/* 4. Items editor */}
+        <ItemsCard catalog={catalog} value={items} onChange={setItems} currency={form.currency} />
+
+        {/* 5. Summary */}
+        <InvoiceSummary
+          lineTaxes={totals.lineTaxes}
+          invoiceDiscount={totals.invoiceDiscount}
+          invoiceTax={totals.invoiceTax}
+          grandTotal={totals.grandTotal}
+          currency={form.currency}
+          subtotal={totals.subtotal}
+          fmt={fmt}
+        />
+
+        {/* 6. Notes and terms */}
+        <NotesCard value={form.notes || ""} onChange={(v) => setField("notes", v)} />
+        <TermsCard value={form.terms || ""} onChange={(v) => setField("terms", v)} />
+
+        
+
+        {/* 7. Attachments */}
+        <AttachmentsCard />
+
+        {err ? <p className="text-sm text-red-600">{err}</p> : null}
+      </div>
+
+      {/* Sticky bottom actions */}
+      <div className="fixed inset-x-0 bottom-0 z-50 border-t bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60">
+        <div className="mx-auto max-w-screen-sm p-3 flex gap-3">
           <button
             type="button"
-            className="px-3 py-2 border rounded text-sm"
-            onClick={() => setShowAddClient(true)}
+            className="flex-1 inline-flex items-center justify-center gap-2 border rounded-lg py-2 text-sm font-medium"
+            onClick={() => router.push(`/app/invoices/${id}`)}
+            title="Preview"
           >
-            + Add Client
+            <Eye className="h-4 w-4" />
+            Preview
+          </button>
+          <button
+            type="button"
+            className="flex-1 inline-flex items-center justify-center gap-2 bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-60"
+            onClick={onSave}
+            disabled={saving}
+            title="Save invoice"
+          >
+            <Save className="h-4 w-4" />
+            {saving ? "Saving..." : "Save"}
           </button>
         </div>
-        {showAddClient && (
-          <div className="mt-3 grid gap-2 border p-3 rounded">
-            <input
-              type="text"
-              placeholder="Client name"
-              className="border rounded px-2 py-1"
-              value={newClient.name}
-              onChange={(e) => setNewClient({ ...newClient, name: e.target.value })}
-            />
-            <input
-              type="email"
-              placeholder="Email"
-              className="border rounded px-2 py-1"
-              value={newClient.email}
-              onChange={(e) => setNewClient({ ...newClient, email: e.target.value })}
-            />
-            <div className="flex gap-2">
-              <button type="button" className="px-3 py-1 bg-primary text-white rounded" onClick={handleSaveNewClient}>
-                Save
-              </button>
-              <button type="button" className="px-3 py-1 border rounded" onClick={() => setShowAddClient(false)}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Invoice meta */}
-      <section className="grid grid-cols-2 gap-4">
-        <div>
-          <label className="text-sm">Invoice Number</label>
-          <input
-            className="border rounded px-3 py-2 w-full"
-            value={invoice.number}
-            onChange={(e) => setField("number", e.target.value)}
-          />
-        </div>
-        <div>
-          <label className="text-sm">Status</label>
-          <select
-            className="border rounded px-3 py-2 w-full"
-            value={invoice.status}
-            onChange={(e) => setField("status", e.target.value as Invoice["status"])}
-          >
-            <option value="DRAFT">Draft</option>
-            <option value="SENT">Sent</option>
-            <option value="PAID">Paid</option>
-            <option value="CANCELLED">Cancelled</option>
-          </select>
-        </div>
-        <div>
-          <label className="text-sm">Issue Date</label>
-          <input
-            type="date"
-            className="border rounded px-3 py-2 w-full"
-            value={invoice.issueDate}
-            onChange={(e) => setField("issueDate", e.target.value)}
-          />
-        </div>
-        <div>
-          <label className="text-sm">Due Date</label>
-          <input
-            type="date"
-            className="border rounded px-3 py-2 w-full"
-            value={invoice.dueDate}
-            onChange={(e) => setField("dueDate", e.target.value)}
-          />
-        </div>
-        <div>
-          <label className="text-sm">Currency</label>
-          <select
-            className="border rounded px-3 py-2 w-full"
-            value={invoice.currency}
-            onChange={(e) => setField("currency", e.target.value)}
-          >
-            <option value="INR">INR</option>
-            <option value="USD">USD</option>
-            <option value="EUR">EUR</option>
-            <option value="GBP">GBP</option>
-          </select>
-        </div>
-      </section>
-
-      {/* Items */}
-      <section className="rounded-xl bg-muted/30 p-4">
-        <h2 className="text-sm font-medium mb-3">Items</h2>
-        <div className="space-y-3">
-          {invoice.items.map((item, idx) => (
-            <div key={idx} className="grid grid-cols-[2fr_3fr_80px_100px_100px_40px] gap-2 items-end">
-              <div>
-                <label className="text-xs text-muted-foreground block mb-1">Name</label>
-                <input
-                  className="border rounded px-2 py-1 w-full"
-                  value={item.name}
-                  onChange={(e) => updateItem(idx, "name", e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="text-xs text-muted-foreground block mb-1">Description</label>
-                <input
-                  className="border rounded px-2 py-1 w-full"
-                  value={item.description}
-                  onChange={(e) => updateItem(idx, "description", e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="text-xs text-muted-foreground block mb-1">Qty</label>
-                <input
-                  type="number"
-                  className="border rounded px-2 py-1 w-full"
-                  value={item.qty}
-                  onChange={(e) => updateItem(idx, "qty", e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="text-xs text-muted-foreground block mb-1">Rate</label>
-                <input
-                  type="number"
-                  className="border rounded px-2 py-1 w-full"
-                  value={item.unitPrice}
-                  onChange={(e) => updateItem(idx, "unitPrice", e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="text-xs text-muted-foreground block mb-1">Discount</label>
-                <input
-                  type="number"
-                  className="border rounded px-2 py-1 w-full"
-                  value={item.discount}
-                  onChange={(e) => updateItem(idx, "discount", e.target.value)}
-                />
-              </div>
-              <div className="flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => removeItem(idx)}
-                  className="text-red-500 hover:text-red-700"
-                  title="Remove item"
-                  aria-label="Remove item"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-        <button type="button" className="mt-3 px-3 py-2 border rounded text-sm" onClick={addItem}>
-          + Add Item
-        </button>
-      </section>
-
-      {/* Notes and Terms */}
-      <section className="grid gap-4">
-        <div>
-          <label className="text-sm">Notes</label>
-          <textarea
-            className="border rounded px-3 py-2 w-full"
-            value={invoice.notes || ""}
-            onChange={(e) => setField("notes", e.target.value)}
-          />
-        </div>
-        <div>
-          <label className="text-sm">Terms</label>
-          <textarea
-            className="border rounded px-3 py-2 w-full"
-            value={invoice.terms || ""}
-            onChange={(e) => setField("terms", e.target.value)}
-          />
-        </div>
-      </section>
-
-      {err && <p className="text-red-600 text-sm">{err}</p>}
-
-      <div className="flex items-center gap-2">
-        <button disabled={saving} className="px-4 py-2 bg-primary text-white rounded">
-          {saving ? "Saving..." : "Save Invoice"}
-        </button>
-        <button type="button" className="px-3 py-2 border rounded text-sm" onClick={() => router.push(`/app/invoices/${id}`)}>
-          Cancel
-        </button>
       </div>
-    </form>
+    </div>
   );
+}
+
+/* utils */
+function parseMaybeJson(input: unknown) {
+  if (!input) return {};
+  if (typeof input === "string") {
+    try {
+      return JSON.parse(input);
+    } catch {
+      return {};
+    }
+  }
+  if (typeof input === "object") return input;
+  return {};
 }
