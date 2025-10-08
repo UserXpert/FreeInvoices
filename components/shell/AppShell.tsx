@@ -1,29 +1,48 @@
 // components/shell/AppShell.tsx
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Sidebar } from "@/components/shell/Sidebar";
-import { Menu } from "lucide-react";
+import { Menu, ArrowLeft } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
   const [invoiceTitle, setInvoiceTitle] = useState<string | null>(null);
 
+  // Persist collapsed state for desktop
+  useEffect(() => {
+    const saved = localStorage.getItem("sidebar:collapsed");
+    if (saved) setCollapsed(saved === "1");
+  }, []);
+  useEffect(() => {
+    localStorage.setItem("sidebar:collapsed", collapsed ? "1" : "0");
+  }, [collapsed]);
+
   // Lock body scroll when drawer is open
   useEffect(() => {
-    if (open) document.body.style.overflow = "hidden";
-    else document.body.style.overflow = "";
+    document.body.style.overflow = open ? "hidden" : "";
     return () => {
       document.body.style.overflow = "";
     };
   }, [open]);
 
-  // Pages where the global header should be hidden
+  // Close drawer with Esc
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  // Hide header on specific page
   const hideHeader = pathname === "/app/invoices/new";
 
-  // Detect if we are on invoice details page and fetch invoice number
+  // Invoice title fetching
   useEffect(() => {
     async function fetchInvoiceTitle() {
       const match = pathname?.match(/^\/app\/invoices\/([^/]+)$/);
@@ -31,11 +50,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         try {
           const res = await fetch(`/api/invoices/${match[1]}`);
           const json = await res.json();
-          if (res.ok && json?.data?.number) {
-            setInvoiceTitle(json.data.number);
-          } else {
-            setInvoiceTitle(null);
-          }
+          if (res.ok && json?.data?.number) setInvoiceTitle(json.data.number);
+          else setInvoiceTitle(null);
         } catch {
           setInvoiceTitle(null);
         }
@@ -48,18 +64,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen">
-      {/* Sidebar on desktop */}
-      <aside className="hidden md:block w-56 border-r bg-white">
-        <Sidebar />
+      {/* Desktop sidebar */}
+      <aside className="hidden md:block border-r bg-white">
+        <Sidebar
+          collapsed={collapsed}
+          onToggle={() => setCollapsed((v) => !v)}
+        />
       </aside>
 
       {/* Main column */}
       <div className="flex-1 flex flex-col">
-        {/* Top bar (hide on some pages) */}
         {!hideHeader && (
           <header className="flex items-center justify-between px-4 py-3 border-b bg-white">
             <div className="flex items-center gap-3">
-              {/* Hamburger on mobile */}
+              {/* Hamburger for mobile */}
               <button
                 type="button"
                 className="md:hidden p-2 rounded hover:bg-muted"
@@ -68,54 +86,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <Menu className="h-6 w-6" />
               </button>
-
-              {/* Show invoice number if details page, else default app name */}
               <span className="text-base font-semibold">
-                {invoiceTitle ?? "Smart Invoice Maker"}
+                {invoiceTitle ?? "Free Invoice Maker"}
               </span>
             </div>
             <div />
           </header>
         )}
 
-        {/* Page content */}
         <main className="flex-1 p-3 md:p-6 bg-muted/50">{children}</main>
       </div>
 
       {/* Mobile drawer */}
       <div
-        className={`fixed inset-0 z-50 md:hidden ${
-          open ? "" : "pointer-events-none"
-        }`}
+        className={`fixed inset-0 z-50 md:hidden ${open ? "" : "pointer-events-none"}`}
         aria-hidden={!open}
       >
-        {/* Overlay */}
         <div
-          className={`absolute inset-0 bg-black/40 transition-opacity ${
-            open ? "opacity-100" : "opacity-0"
-          }`}
+          className={`absolute inset-0 bg-black/40 transition-opacity ${open ? "opacity-100" : "opacity-0"}`}
           onClick={() => setOpen(false)}
         />
-
-        {/* Panel */}
         <div
-          className={`absolute top-0 left-0 h-full w-72 bg-white shadow-xl transition-transform ${
-            open ? "translate-x-0" : "-translate-x-full"
-          }`}
+          className={`absolute top-0 left-0 h-full w-72 bg-white shadow-xl transition-transform ${open ? "translate-x-0" : "-translate-x-full"}`}
+          role="dialog"
+          aria-modal="true"
         >
-          <div className="p-2 border-b flex justify-end">
+          <div className="p-2 border-b flex items-center">
             <button
               type="button"
-              className="px-2 py-1 text-sm rounded hover:bg-muted"
+              className="p-2 rounded-lg hover:bg-gray-100 active:scale-95 transition"
               onClick={() => setOpen(false)}
               aria-label="Close menu"
             >
-              Close
+              <ArrowLeft className="h-5 w-5" />
             </button>
           </div>
-          <div onClick={() => setOpen(false)}>
-            <Sidebar />
-          </div>
+
+          <Sidebar onNavigate={() => setOpen(false)} />
         </div>
       </div>
     </div>

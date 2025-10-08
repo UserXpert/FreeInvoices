@@ -35,8 +35,14 @@ export default function InvoiceMiniPreview({
           </div>
 
           {/* Bill to client name always on next row */}
-          <div className="mt-2 font-medium">
-            <span className="text-[10px] text-neutral-500">Bill to: </span>{invoice.client?.name || "Unknown Client"}
+          <div className="mt-5 font-medium">
+            <span className="text-[10px] text-neutral-500">Bill to: </span>{invoice.client?.name || "Client"}
+          </div>
+          <div className="font-medium">
+            <span className="text-[10px] text-neutral-500"></span>{invoice.client?.taxId || ""}
+          </div>
+          <div className="font-medium">
+            <span className="text-[10px] text-neutral-500"></span>{invoice.client?.phone || ""}
           </div>
         </div>
 
@@ -116,7 +122,7 @@ export default function InvoiceMiniPreview({
               className="mx-auto max-h-14 w-auto object-contain"
             />
             <div className="text-[10px] text-neutral-500 mt-1">
-              Authorized Signature
+              Signature
             </div>
           </div>
         </div>

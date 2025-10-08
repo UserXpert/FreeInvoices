@@ -3,7 +3,7 @@ import "./globals.css";
 import Providers from "./providers";
 import { Outfit } from "next/font/google";
 
-export const metadata = { title: "Smart Invoice Maker" };
+export const metadata = { title: "Free Invoice Maker" };
 
 const outfit = Outfit({
   subsets: ["latin"],
